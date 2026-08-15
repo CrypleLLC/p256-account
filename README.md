@@ -125,17 +125,47 @@ forge script script/Deploy.s.sol \
   --broadcast --verify
 ```
 
-Two things about this deployment are permanent and easy to lose:
+**The factory address is a permanent commitment.** The implementation address derives from the
+factory's address and nonce, and every counterfactual account address derives from the
+implementation — see [Factory addresses commit to the initial
+configuration](#factory-addresses-commit-to-the-initial-configuration). Redeploying the factory
+moves every user's account address. Record it before doing anything else with it.
 
-- **`--verify` covers the factory only.** The implementation is created inside the factory
-  constructor rather than broadcast, so `forge script` never submits it, and account clones are
-  minimal proxies that need their own handling again. The implementation is where every signature
-  check and recovery path lives, so verifying it separately is not optional.
-- **The factory address is a permanent commitment.** The implementation address derives from the
-  factory's address and nonce, and every counterfactual account address derives from the
-  implementation — see [Factory addresses commit to the initial
-  configuration](#factory-addresses-commit-to-the-initial-configuration). Redeploying the factory
-  moves every user's account address. Record it before doing anything else with it.
+### Verification takes two commands, not one
+
+One deploy produces three kinds of contract, and `--verify` submits only the first:
+
+| Contract | Created by | Covered by `--verify`? |
+| --- | --- | --- |
+| `P256AccountFactory` | the script's broadcast | **Yes** |
+| `P256Account` implementation | `new P256Account()` inside the factory constructor | **No** — never broadcast, so never submitted |
+| Account clones | `createAccount`, as EIP-1167 minimal proxies | **No** — see below |
+
+The implementation is the contract that holds every signature check and every recovery path. It is
+what an auditor or a grant reviewer will actually read, and leaving it unverified leaves the
+factory pointing at unreadable bytecode. The deploy script prints this command with the address
+already filled in:
+
+```bash
+forge verify-contract <implementation> src/P256Account.sol:P256Account \
+  --chain arbitrum-sepolia --watch
+```
+
+`P256Account`'s constructor only calls `_disableInitializers()`, so there are no constructor
+arguments to encode. The chain alias resolves the Arbiscan key from `[etherscan]` in
+[`foundry.toml`](foundry.toml), the same way `--rpc-url` does.
+
+If the address is lost, the factory still knows it:
+
+```bash
+cast call <factory> "implementation()(address)" --rpc-url arbitrum_sepolia
+```
+
+**Clones need no submission of their own.** Every clone shares one 45-byte EIP-1167 runtime, so the
+explorer's bytecode matching resolves them once any one of them is known, and running "Is this a
+proxy?" on a clone address attaches the implementation ABI so the account is readable and writable
+in the browser. This works only if the implementation is verified first — another reason the second
+command is not optional.
 
 ## Status
 

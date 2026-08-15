@@ -18,7 +18,8 @@ import {P256AccountFactory} from "../src/P256AccountFactory.sol";
 //     --broadcast --verify
 //
 // --verify submits the factory only. The implementation is created inside the
-// factory constructor, so it needs its own forge verify-contract afterwards.
+// factory constructor, so it needs its own forge verify-contract afterwards --
+// the script prints the exact command, with the address already filled in.
 contract Deploy is Script {
     // The RIP-7212 secp256r1 precompile. Present on Arbitrum (ArbOS 30+) and a
     // growing set of L2s; absent elsewhere, where the verifier falls back to the
@@ -41,6 +42,26 @@ contract Deploy is Script {
             console.log("RIP-7212 precompile: ABSENT - falling back to the Solidity verifier.");
             console.log("Expect roughly two orders of magnitude more gas per signature check.");
         }
+
+        _printImplementationVerification(factory.implementation());
+    }
+
+    // --verify covers only what this script broadcasts, which is the factory.
+    // The implementation is created inside the factory constructor and is the
+    // contract every account delegates to, so it must be submitted separately
+    // or it stays unverified forever.
+    function _printImplementationVerification(address implementation) internal view {
+        console.log("");
+        console.log("The implementation is NOT covered by --verify. Submit it with:");
+        console.log("");
+        console.log(
+            string.concat(
+                "  forge verify-contract ", vm.toString(implementation), " src/P256Account.sol:P256Account \\"
+            )
+        );
+        console.log(string.concat("    --chain ", vm.toString(block.chainid), " --watch"));
+        console.log("");
+        console.log("It takes no constructor arguments. Record both addresses in the deployment record.");
     }
 
     // Probes with a known-valid signature: the precompile returns 32 bytes, an
