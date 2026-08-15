@@ -8,7 +8,17 @@ import {P256AccountFactory} from "../src/P256AccountFactory.sol";
 // Deploys the account factory. The factory deploys the account implementation
 // in its own constructor, so one broadcast yields both addresses.
 //
-//   forge script script/Deploy.s.sol --rpc-url $RPC_URL --broadcast --verify
+// Environment: see .env.example. The rpc-url is the alias declared in
+// foundry.toml, which resolves ARBITRUM_SEPOLIA_RPC_URL and carries the
+// Arbiscan key and chain id that --verify needs.
+//
+//   forge script script/Deploy.s.sol \
+//     --rpc-url arbitrum_sepolia \
+//     --account $DEPLOYER_ACCOUNT \
+//     --broadcast --verify
+//
+// --verify submits the factory only. The implementation is created inside the
+// factory constructor, so it needs its own forge verify-contract afterwards.
 contract Deploy is Script {
     // The RIP-7212 secp256r1 precompile. Present on Arbitrum (ArbOS 30+) and a
     // growing set of L2s; absent elsewhere, where the verifier falls back to the

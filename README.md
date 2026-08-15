@@ -104,6 +104,39 @@ address account = factory.createAccount(
 
 `getAddress(...)` returns the counterfactual address before deployment.
 
+## Deployment
+
+Network aliases and verification keys are in [`foundry.toml`](foundry.toml); the secrets they expand
+are listed in [`.env.example`](.env.example). Copy it to `.env` and fill it in; `forge` loads `.env`
+from the repository root automatically.
+
+| Variable | Used by | Notes |
+| --- | --- | --- |
+| `ARBITRUM_SEPOLIA_RPC_URL` | `--rpc-url arbitrum_sepolia` | Any RIP-7212 chain works; the script reports whether the precompile is present |
+| `ARBITRUM_ONE_RPC_URL` | `--rpc-url arbitrum_one` | Production only |
+| `ARBISCAN_API_KEY` | `--verify` | An Etherscan V2 key from etherscan.io covers Arbiscan on both chains |
+| `DEPLOYER_ACCOUNT` | `--account` | Keystore alias created by `cast wallet import <name> --interactive` |
+| `DEPLOYER_PRIVATE_KEY` | `--private-key` | Alternative to the keystore; throwaway testnet keys only |
+
+```bash
+forge script script/Deploy.s.sol \
+  --rpc-url arbitrum_sepolia \
+  --account $DEPLOYER_ACCOUNT \
+  --broadcast --verify
+```
+
+Two things about this deployment are permanent and easy to lose:
+
+- **`--verify` covers the factory only.** The implementation is created inside the factory
+  constructor rather than broadcast, so `forge script` never submits it, and account clones are
+  minimal proxies that need their own handling again. The implementation is where every signature
+  check and recovery path lives, so verifying it separately is not optional.
+- **The factory address is a permanent commitment.** The implementation address derives from the
+  factory's address and nonce, and every counterfactual account address derives from the
+  implementation — see [Factory addresses commit to the initial
+  configuration](#factory-addresses-commit-to-the-initial-configuration). Redeploying the factory
+  moves every user's account address. Record it before doing anything else with it.
+
 ## Status
 
 **Unaudited.** Tested with `forge test`, including fuzzing over signature validation. Do not deploy
