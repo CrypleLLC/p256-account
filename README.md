@@ -121,9 +121,20 @@ from the repository root automatically.
 ```bash
 forge script script/Deploy.s.sol \
   --rpc-url arbitrum_sepolia \
-  --account $DEPLOYER_ACCOUNT \
-  --broadcast --verify
+  --account cryple-deployer \
+  --sender 0xYourDeployerAddress \
+  --broadcast
 ```
+
+`--sender` is required, not optional. `vm.startBroadcast()` takes no argument, so it uses whatever
+sender forge was given; `--account` supplies a *signer* but not an address, because deriving one
+would mean prompting for the keystore password just to run a simulation. Without `--sender` the
+script simulates as Foundry's default dummy sender and then aborts with *"You seem to be using
+Foundry's default sender"* — before broadcasting anything, so nothing is spent. Pass the keystore
+name literally rather than `$DEPLOYER_ACCOUNT`: forge loads `.env` for itself, but your shell does
+not, so the variable would expand to an empty string.
+
+`--verify` is omitted deliberately — see below.
 
 **The factory address is a permanent commitment.** The implementation address derives from the
 factory's address and nonce, and every counterfactual account address derives from the
@@ -131,29 +142,50 @@ implementation — see [Factory addresses commit to the initial
 configuration](#factory-addresses-commit-to-the-initial-configuration). Redeploying the factory
 moves every user's account address. Record it before doing anything else with it.
 
-### Verification takes two commands, not one
+### Verify explicitly; `--verify` does not work here
 
-One deploy produces three kinds of contract, and `--verify` submits only the first:
+One deploy produces three kinds of contract, and `--verify` covers none of them reliably:
 
-| Contract | Created by | Covered by `--verify`? |
+| Contract | Created by | Reachable by `--verify`? |
 | --- | --- | --- |
-| `P256AccountFactory` | the script's broadcast | **Yes** |
+| `P256AccountFactory` | the script's broadcast | In principle yes — **in practice it failed**, see below |
 | `P256Account` implementation | `new P256Account()` inside the factory constructor | **No** — never broadcast, so never submitted |
-| Account clones | `createAccount`, as EIP-1167 minimal proxies | **No** — see below |
+| Account clones | `createAccount`, as EIP-1167 minimal proxies | **No** — resolved from the implementation instead |
 
-The implementation is the contract that holds every signature check and every recovery path. It is
-what an auditor or a grant reviewer will actually read, and leaving it unverified leaves the
-factory pointing at unreadable bytecode. The deploy script prints this command with the address
-already filled in:
+On the 2026-08-16 Arbitrum Sepolia deployment, `--verify` reported *"We haven't found any matching
+bytecode for the following contracts"* and then *"All (0) contracts were verified!"* — a success
+message over an empty set. Post-broadcast verification has to infer which source file produced each
+deployed address by matching bytecode against build artifacts, and when that match fails it verifies
+nothing while still exiting zero. **Do not treat a clean `forge script` run as evidence that
+anything was verified**; query Arbiscan and check.
+
+Verify both contracts explicitly instead. `forge verify-contract` takes the address *and*
+`path:ContractName`, so there is nothing to infer and nothing to fail:
 
 ```bash
+forge verify-contract <factory> src/P256AccountFactory.sol:P256AccountFactory \
+  --chain 421614 --watch
+
 forge verify-contract <implementation> src/P256Account.sol:P256Account \
-  --chain arbitrum-sepolia --watch
+  --chain 421614 --watch
 ```
 
+Neither needs the deployer key — verification is an HTTPS POST of source code, not a transaction.
 `P256Account`'s constructor only calls `_disableInitializers()`, so there are no constructor
-arguments to encode. The chain alias resolves the Arbiscan key from `[etherscan]` in
-[`foundry.toml`](foundry.toml), the same way `--rpc-url` does.
+arguments to encode. The deploy script prints the second command with the address already filled in.
+
+The implementation is the contract that holds every signature check and every recovery path. It is
+what an auditor or a grant reviewer will actually read, and leaving it unverified leaves the factory
+pointing at unreadable bytecode.
+
+Confirm the result rather than trusting the CLI, substituting the chain id and address:
+
+```bash
+curl -s "https://api.etherscan.io/v2/api?chainid=421614&module=contract\
+&action=getsourcecode&address=<address>&apikey=$ARBISCAN_API_KEY"
+```
+
+An unverified contract returns an empty `SourceCode` field.
 
 If the address is lost, the factory still knows it:
 
@@ -171,3 +203,14 @@ command is not optional.
 
 **Unaudited.** Tested with `forge test`, including fuzzing over signature validation. Do not deploy
 to a network holding real value without an audit.
+
+Deployed to Arbitrum Sepolia on 2026-08-16 from commit `7850e11`, compiler `v0.8.30`, optimizer
+enabled at 200 runs. Both contracts are verified on Arbiscan:
+
+| Contract | Address |
+| --- | --- |
+| `P256AccountFactory` | [`0x67b0cfF584B13E9275Ffc2cA6EBb2e94546D595b`](https://sepolia.arbiscan.io/address/0x67b0cfF584B13E9275Ffc2cA6EBb2e94546D595b#code) |
+| `P256Account` (implementation) | [`0x42C24C4c846Ae7f5e935c537866672Acd7eaF8c9`](https://sepolia.arbiscan.io/address/0x42C24C4c846Ae7f5e935c537866672Acd7eaF8c9#code) |
+
+The RIP-7212 precompile was probed at deploy time and is present, so signature verification uses it
+rather than the Solidity fallback.
