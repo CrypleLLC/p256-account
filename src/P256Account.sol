@@ -2,10 +2,12 @@
 pragma solidity ^0.8.28;
 
 import {Account} from "@openzeppelin/contracts/account/Account.sol";
+import {ERC4337Utils} from "@openzeppelin/contracts/account/utils/ERC4337Utils.sol";
 import {ERC7821} from "@openzeppelin/contracts/account/extensions/draft-ERC7821.sol";
 import {P256} from "@openzeppelin/contracts/utils/cryptography/P256.sol";
 import {Initializable} from "@openzeppelin/contracts/proxy/utils/Initializable.sol";
 import {IERC1271} from "@openzeppelin/contracts/interfaces/IERC1271.sol";
+import {IEntryPoint} from "@openzeppelin/contracts/interfaces/IERC4337.sol";
 import {GuardianRecovery} from "./GuardianRecovery.sol";
 
 contract P256Account is Initializable, Account, ERC7821, GuardianRecovery, IERC1271 {
@@ -27,6 +29,10 @@ contract P256Account is Initializable, Account, ERC7821, GuardianRecovery, IERC1
     {
         _setSigner(qx, qy);
         _configureGuardians(guardianRoot, threshold, recoveryDelay);
+    }
+
+    function entryPoint() public view virtual override returns (IEntryPoint) {
+        return ERC4337Utils.ENTRYPOINT_V08;
     }
 
     function signer() public view virtual returns (bytes32 qx, bytes32 qy) {

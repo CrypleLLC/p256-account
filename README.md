@@ -83,6 +83,97 @@ deployment of a counterfactual account and initialise it with **their own** guar
 address the owner was about to use. Including the whole configuration in the salt makes that
 substitution land on a different address, so it cannot be silently swapped.
 
+## The factory needs no EntryPoint stake
+
+**Answered against a live bundler on 2026-08-16, and the answer is no.**
+
+ERC-7562 requires a factory to be staked only when validation touches storage outside the sender's
+own. This factory touches none: `implementation` is `immutable`, so it lives in the code rather than
+in storage, and `createAccount` writes only the new account's slots through `initialize`. That was
+the reasoning; it was a hypothesis until a bundler judged it, because bundlers apply their own
+reputation and throttling policies to unstaked factories and those are not part of the spec.
+
+`getDepositInfo(factory)` on EntryPoint v0.9 still returns `staked = false`. Against Pimlico's
+public bundler for chain 421614:
+
+| Check | Result |
+| --- | --- |
+| `eth_estimateUserOperationGas` on a userOp carrying `initCode` for this factory | returns real estimates |
+| `eth_sendUserOperation` with the sender holding nothing | `AA21 didn't pay prefund` |
+| `eth_sendUserOperation` with the sender prefunded (2026-08-17) | **mined, `success = true`** |
+
+`AA21` was the decisive result while it stood. It is thrown inside `_validatePrepayment`, **after**
+`_createSenderIfNeeded` has already run the factory through the EntryPoint and got the expected
+sender back. A factory rejected on ERC-7562 or reputation grounds never reaches it, and a factory
+returning the wrong address fails earlier with `AA14`. The bundler ran its full validation pipeline
+over an `initCode` operation pointing at this unstaked factory and objected only to the missing
+prefund.
+
+The prefund was then supplied and the operation mined unchanged, which settles the question by
+demonstration rather than by inference — see
+[§ Counterfactual deployment through a hosted bundler](#counterfactual-deployment-through-a-hosted-bundler).
+
+**If a bundler ever does reject it,** staking is an `addStake` call on the EntryPoint plus an
+unstake delay. It is not a redeploy, and it does not move any account address — the stake lives on
+the EntryPoint, not in the CREATE2 salt.
+
+The harness that produced this lives in the Cryple contracts repository rather than here, because
+the operation it builds calls `DeadManSwitch.configure()` and this repository has no Cryple
+dependency by design.
+
+## Counterfactual deployment through a hosted bundler
+
+**Done on Arbitrum Sepolia, 2026-08-17.** One userOp carrying `initCode` deployed a `P256Account`
+clone and executed `DeadManSwitch.configure()` in a single operation, submitted through Pimlico's
+public bundler for chain 421614. No relayer of ours, no direct `handleOps`, no `createAccount` call.
+
+| | |
+| --- | --- |
+| userOpHash | `0x8661e233c84e070c28e05c6c08b36dbcb17c6b398d5c1bb3b22d9dce7b1b3678` |
+| Bundle tx | [`0xd601fd42…`](https://sepolia.arbiscan.io/tx/0xd601fd42ddd49fecd09d31eef39473a7028f9e7340bad6925ad1d6e0720fe927) |
+| Block | 299125104 |
+| Account deployed | `0x69Ba7A3487e1F0cC9f956Da56A08C1431Ff314f5` |
+| Paymaster | none — `0x0`, the account paid its own way |
+| `actualGasUsed` | 660,006 |
+| `actualGasCost` | 79,213,920,120,000 wei (0.0000792 ETH) |
+
+Four things were read back from chain state afterwards, because a bundler accepting an operation is
+not the same claim as the operation having done what it was for:
+
+- **The deployed code is the EIP-1167 proxy**, `363d3d373d3d3d363d73…5af43d82803e903d91602b57fd5bf3`,
+  with `42c24c4c846ae7f5e935c537866672acd7eaf8c9` spliced into the middle — the Arbiscan-verified
+  implementation. 45 bytes. A clone pointing anywhere else would be a different contract wearing the
+  right address.
+- **`signer()` returns the owner's `qx`**, `0x3ad3861a…90af`, so `initialize` bound the key the
+  userOp was signed with rather than leaving the account claimable.
+- **`DeadManSwitch.recordOf(account)` reads `(lastCheckIn, 600, 300, 0x0, 0, Active, 0)`** and the
+  `Configured` event's indexed owner is the **account**, not the bundler's EOA. This is the
+  assertion that matters most: `msg.sender` inside `configure()` is the smart account, so a
+  relayer submitting on a user's behalf cannot end up owning the switch.
+- **`factory.getAddress(...)` still returns the same address after deployment.** The derivation is
+  stable across the deploy, which is what `users.smart_account_address` in the API depends on.
+
+**The recorded pre-flight estimate was wrong about gas and right about cost.** It predicted ~463k
+gas and ~0.0000925 ETH; the real operation burned **660,006 gas** — 42% more — but cost **0.0000792
+ETH**, less than predicted, because the EntryPoint charges
+`min(maxFeePerGas, baseFee + maxPriorityFeePerGas)` and the base fee at execution was 0.02002 gwei
+against an assumed ceiling of 0.2. **Do not budget from the cost figure alone.** It is a product of
+a cheap moment on a testnet; the gas number is the durable one, and at a 0.2 gwei ceiling the same
+operation costs about 0.000132 ETH.
+
+**Prefund is charged against the declared limits, not the used gas.** The EntryPoint required
+`(verificationGasLimit + callGasLimit + preVerificationGas) × maxFeePerGas` =
+3,300,000 × 0.2 gwei = **0.00066 ETH** in hand before it would begin, against an operation that then
+consumed 0.0000792 ETH of it. The unspent 0.00058 ETH stays in the account's EntryPoint **deposit**,
+not its balance — withdrawable with `withdrawTo`, and directly usable for later `checkIn()`
+operations. A client funding an account for its first operation must size the transfer against the
+declared limits or hit `AA21` while holding enough ETH to have paid.
+
+**The account this produced is publicly controllable and must not be reused.** The harness signs
+with the well-known scalar `0x4242…42` so that anyone reading this can reproduce the run. It is a
+demonstration account on a testnet; end-to-end lifecycle testing needs a key derived the way a real
+user's is.
+
 ## Usage
 
 ```bash
