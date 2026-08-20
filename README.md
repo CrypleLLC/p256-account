@@ -93,7 +93,7 @@ in storage, and `createAccount` writes only the new account's slots through `ini
 the reasoning; it was a hypothesis until a bundler judged it, because bundlers apply their own
 reputation and throttling policies to unstaked factories and those are not part of the spec.
 
-`getDepositInfo(factory)` on EntryPoint v0.9 still returns `staked = false`. Against Pimlico's
+`getDepositInfo(factory)` on EntryPoint v0.8 still returns `staked = false`. Against Pimlico's
 public bundler for chain 421614:
 
 | Check | Result |
@@ -295,13 +295,19 @@ command is not optional.
 **Unaudited.** Tested with `forge test`, including fuzzing over signature validation. Do not deploy
 to a network holding real value without an audit.
 
-Deployed to Arbitrum Sepolia on 2026-08-16 from commit `7850e11`, compiler `v0.8.30`, optimizer
-enabled at 200 runs. Both contracts are verified on Arbiscan:
+Deployed to Arbitrum Sepolia on 2026-08-18 from commit `e3fe716`, compiler `v0.8.30`, optimizer
+enabled at 200 runs. Both contracts are verified on Arbiscan.
+
+This is the **EntryPoint v0.8 redeploy**. The account binds its EntryPoint through an `entryPoint()`
+override, and that address feeds the implementation's code hash, which feeds the CREATE2 derivation
+of every smart-account address — so the v0.9 pair these rows used to name derives a *different*
+account for every user. Treat both addresses as frozen: changing either one moves every address ever
+quoted to a user, and there is no migration for that, only a re-derivation.
 
 | Contract | Address |
 | --- | --- |
-| `P256AccountFactory` | [`0x67b0cfF584B13E9275Ffc2cA6EBb2e94546D595b`](https://sepolia.arbiscan.io/address/0x67b0cfF584B13E9275Ffc2cA6EBb2e94546D595b#code) |
-| `P256Account` (implementation) | [`0x42C24C4c846Ae7f5e935c537866672Acd7eaF8c9`](https://sepolia.arbiscan.io/address/0x42C24C4c846Ae7f5e935c537866672Acd7eaF8c9#code) |
+| `P256AccountFactory` | [`0xa2Cd247C12f087450f4991c92e6FBc7cE015a527`](https://sepolia.arbiscan.io/address/0xa2Cd247C12f087450f4991c92e6FBc7cE015a527#code) |
+| `P256Account` (implementation) | [`0xc667F4D5997a40AeB4D6C0D45059e3Ecb610a9cF`](https://sepolia.arbiscan.io/address/0xc667F4D5997a40AeB4D6C0D45059e3Ecb610a9cF#code) |
 
 The RIP-7212 precompile was probed at deploy time and is present, so signature verification uses it
 rather than the Solidity fallback.
